@@ -1,8 +1,10 @@
 services:
   app:
     build: .
-    ports:
-      - '3000:3000'
+    container_name: cmt
+    # Only enable when not using a reverse proxy
+#    ports:
+#      - '3000:3000'
     volumes:
       - ./data:/app/data
     env_file:
@@ -18,3 +20,11 @@ services:
       - SMTP_PASSWORD=${SMTP_PASSWORD}
     user: "${UID:-1000}:${GID:-1000}"
     restart: unless-stopped
+    # Join a specific network for use with the reverse proxy
+    networks:
+      - proxy-frontend
+
+# Add container to an existing eternal preconfigured network where your reverse proxy exists
+networks:
+  proxy-frontend:
+    external: true

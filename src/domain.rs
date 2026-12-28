@@ -1,6 +1,7 @@
 // Domain models, value types, and interfaces used throughout the app.
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fmt;
 use std::net::IpAddr;
 use std::time::SystemTime;
 use chrono::NaiveDate;
@@ -35,11 +36,11 @@ impl From<String> for UserRole {
     }
 }
 
-impl ToString for UserRole {
-    fn to_string(&self) -> String {
+impl fmt::Display for UserRole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            UserRole::Admin => "admin".to_string(),
-            UserRole::ReadOnly => "readonly".to_string(),
+            UserRole::Admin => write!(f, "admin"),
+            UserRole::ReadOnly => write!(f, "readonly"),
         }
     }
 }

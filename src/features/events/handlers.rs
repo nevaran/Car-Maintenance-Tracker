@@ -11,6 +11,28 @@ use axum::{
 use chrono::NaiveDate;
 use std::sync::Arc;
 
+// Parse a client-supplied ISO date, enforcing the bounds applied on both write paths.
+fn parse_event_date(value: &str) -> Result<NaiveDate, crate::error::AppError> {
+    let parsed = NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .map_err(|_| crate::error::AppError::BadRequest(format!(
+            "Invalid date format. Use ISO 8601 format: YYYY-MM-DD (received: {})",
+            value
+        )))?;
+
+    let min_date = NaiveDate::from_ymd_opt(1900, 1, 1)
+        .expect("invalid constant min date");
+    let max_date = NaiveDate::from_ymd_opt(2100, 12, 31)
+        .expect("invalid constant max date");
+
+    if parsed < min_date || parsed > max_date {
+        return Err(crate::error::AppError::BadRequest(
+            "Date must be between 1900 and 2100".to_string(),
+        ));
+    }
+
+    Ok(parsed)
+}
+
 pub struct EventHandlers {
     service: Arc<EventService>,
     auth_service: Arc<crate::features::auth::AuthService>,
@@ -25,11 +47,11 @@ impl EventHandlers {
     }
 
     // Authenticate the request by validating the session cookie and returning the current user and session token
-    async fn authenticate_request(&self, headers: &HeaderMap) -> Result<(crate::domain::User, String), Response> {
+    async fn authenticate_request(&self, headers: &HeaderMap) -> Result<(crate::domain::User, String), crate::error::AppError> {
         if let Some(cookie) = headers.get("cookie") {
             let cookie_str = cookie
                 .to_str()
-                .map_err(|_| crate::error::AppError::Unauthorized("Invalid cookie".to_string()).into_response())?;
+                .map_err(|_| crate::error::AppError::Unauthorized("Invalid cookie".to_string()))?;
 
             let query = crate::features::auth::queries::GetCurrentUserQuery {
                 cookie: cookie_str.to_string(),
@@ -37,10 +59,10 @@ impl EventHandlers {
 
             match self.auth_service.get_current_user(query).await {
                 Ok(result) => Ok((result.user, result.session_id)),
-                Err(e) => Err(e.into_response()),
+                Err(e) => Err(e),
             }
         } else {
-            Err(crate::error::AppError::Unauthorized("Not logged in".to_string()).into_response())
+            Err(crate::error::AppError::Unauthorized("Not logged in".to_string()))
         }
     }
 
@@ -66,7 +88,7 @@ impl EventHandlers {
                     Err(e) => e.into_response(),
                 }
             }
-            Err(e) => e,
+            Err(e) => e.into_response(),
         }
     }
 
@@ -78,7 +100,7 @@ impl EventHandlers {
     ) -> Response {
         let (user, session_id) = match self.authenticate_request(&headers).await {
             Ok(pair) => pair,
-            Err(e) => return e,
+            Err(e) => return e.into_response(),
         };
 
         if !user.is_admin() {
@@ -87,10 +109,7 @@ impl EventHandlers {
             ).into_response();
         }
 
-        let date_str = match payload
-            .date
-            .and_then(|d| if d.trim().is_empty() { None } else { Some(d) })
-        {
+        let date_str = match payload.date.filter(|d| !d.trim().is_empty()) {
             Some(d) => d,
             None => {
                 return crate::error::AppError::BadRequest("Date is required (ISO 8601 format: YYYY-MM-DD)".to_string())
@@ -98,26 +117,9 @@ impl EventHandlers {
             }
         };
 
-        let date = match NaiveDate::parse_from_str(&date_str, "%Y-%m-%d") {
-            Ok(d) => {
-                let min_date = NaiveDate::from_ymd_opt(1900, 1, 1)
-                    .expect("invalid constant min date");
-                let max_date = NaiveDate::from_ymd_opt(2100, 12, 31)
-                    .expect("invalid constant max date");
-                
-                if d < min_date || d > max_date {
-                    return crate::error::AppError::BadRequest(
-                        "Date must be between 1900 and 2100".to_string()
-                    ).into_response();
-                }
-                d
-            }
-            Err(_) => {
-                return crate::error::AppError::BadRequest(
-                    format!("Invalid date format. Use ISO 8601 format: YYYY-MM-DD (received: {})", date_str)
-                )
-                .into_response()
-            }
+        let date = match parse_event_date(&date_str) {
+            Ok(d) => d,
+            Err(e) => return e.into_response(),
         };
 
         let title = if payload.origin_id.is_some() {
@@ -125,7 +127,7 @@ impl EventHandlers {
         } else {
             payload
                 .title
-                .and_then(|t| if t.trim().is_empty() { None } else { Some(t) })
+                .filter(|t| !t.trim().is_empty())
                 .unwrap_or_else(|| "New event".to_string())
         };
 
@@ -174,7 +176,7 @@ impl EventHandlers {
     ) -> Response {
         let (user, session_id) = match self.authenticate_request(&headers).await {
             Ok(pair) => pair,
-            Err(e) => return e,
+            Err(e) => return e.into_response(),
         };
 
         if !user.is_admin() {
@@ -183,35 +185,12 @@ impl EventHandlers {
             ).into_response();
         }
 
-        let date = if let Some(date_str) = payload.date {
-            if date_str.trim().is_empty() {
-                None
-            } else {
-                match NaiveDate::parse_from_str(&date_str, "%Y-%m-%d") {
-                    Ok(d) => {
-                        // Priority 2 Security Fix: Validate date bounds
-                        let min_date = NaiveDate::from_ymd_opt(1900, 1, 1)
-                            .expect("invalid constant min date");
-                        let max_date = NaiveDate::from_ymd_opt(2100, 12, 31)
-                            .expect("invalid constant max date");
-                        
-                        if d < min_date || d > max_date {
-                            return crate::error::AppError::BadRequest(
-                                "Date must be between 1900 and 2100".to_string()
-                            ).into_response();
-                        }
-                        Some(d)
-                    },
-                    Err(_) => {
-                        return crate::error::AppError::BadRequest(
-                            format!("Invalid date format. Use ISO 8601 format: YYYY-MM-DD (received: {})", date_str)
-                        )
-                        .into_response()
-                    }
-                }
-            }
-        } else {
-            None
+        let date = match payload.date {
+            Some(date_str) if !date_str.trim().is_empty() => match parse_event_date(&date_str) {
+                Ok(d) => Some(d),
+                Err(e) => return e.into_response(),
+            },
+            _ => None,
         };
 
         let cmd = UpdateEventCommand {
@@ -242,7 +221,7 @@ impl EventHandlers {
     pub async fn delete_event(&self, headers: HeaderMap, Path(id): Path<String>) -> Response {
         let (user, session_id) = match self.authenticate_request(&headers).await {
             Ok(pair) => pair,
-            Err(e) => return e,
+            Err(e) => return e.into_response(),
         };
 
         if !user.is_admin() {

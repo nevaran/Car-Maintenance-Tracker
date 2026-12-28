@@ -184,15 +184,24 @@ impl AuthService {
             .find_by_username(&cmd.username)
             .await?
             .ok_or_else(|| {
-                // Log failed login attempt - user not found
-                let _ = self.audit_repo.log(AuditLog {
-                    timestamp: SystemTime::now(),
-                    action: "login_attempt".to_string(),
-                    user_id: None,
-                    username: Some(cmd.username.clone()),
-                    ip: cmd.ip,
-                    result: "failure - user not found".to_string(),
-                    details: json!({"username": cmd.username}),
+                // Log failed login attempt - user not found. The audit write is
+                // spawned because the closure can't await it; without spawn the
+                // future would be dropped and the entry never persisted.
+                let audit_repo = self.audit_repo.clone();
+                let username = cmd.username.clone();
+                let ip = cmd.ip;
+                tokio::spawn(async move {
+                    if let Err(e) = audit_repo.log(AuditLog {
+                        timestamp: SystemTime::now(),
+                        action: "login_attempt".to_string(),
+                        user_id: None,
+                        username: Some(username.clone()),
+                        ip,
+                        result: "failure - user not found".to_string(),
+                        details: json!({"username": username}),
+                    }).await {
+                        warn!(error = ?e, "failed to write login_attempt audit entry");
+                    }
                 });
 
                 AppError::Unauthorized("Invalid credentials".to_string())
@@ -431,7 +440,7 @@ impl AuthService {
         {
             let mut sessions = self.sessions.lock().await;
             let mut changed = false;
-            for (_k, session) in sessions.iter_mut() {
+            for session in sessions.values_mut() {
                 if session.user.id == cmd.user_id {
                     session.user = user.clone();
                     changed = true;

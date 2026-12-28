@@ -7,7 +7,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, Tokio1Executor, AsyncTransport};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use tracing::{info, warn, error};
+use tracing::{debug, info, warn, error};
 
 pub struct EmailService {
     event_repo: Arc<dyn EventRepository>,
@@ -83,7 +83,7 @@ impl EmailService {
                 if days_until < 0 || days_until > yearly_threshold {
                     continue; // Not due yet; stays virtual until it enters the window.
                 }
-                info!(base_id = %head_id, year = year, date = %date, "materializing yearly occurrence for notification");
+                debug!(base_id = %head_id, year = year, date = %date, "materializing yearly occurrence for notification");
                 // Same shape the frontend creates when toggling a generated
                 // instance: empty title/repeat, copied cost/notes, origin link.
                 rows.push(Event {
@@ -105,7 +105,7 @@ impl EmailService {
     }
 
     pub async fn send_upcoming_notifications(&self) -> Result<()> {
-        info!("send_upcoming_notifications invoked");
+        debug!("send_upcoming_notifications invoked");
         // Load configuration from env
         let sender = std::env::var("SMTP_SENDER").unwrap_or_default();
         if sender.is_empty() || sender == "sender@example.com" {
@@ -133,7 +133,7 @@ impl EmailService {
 
         // Load events and find upcoming events that haven't been emailed.
         let mut events = self.event_repo.load_all().await?;
-        info!(event_count = events.len(), "loaded events from repository");
+        debug!(event_count = events.len(), "loaded events from repository");
         let today = Utc::now().date_naive();
 
         let users = self.user_repo.load_all().await?;
@@ -161,7 +161,7 @@ impl EmailService {
             }
         }
 
-        info!(
+        debug!(
             admin_count = users.iter().filter(|u| u.is_admin()).count(),
             one_time_window_days = onetime_threshold,
             yearly_window_days = yearly_threshold,
@@ -259,8 +259,6 @@ impl EmailService {
             info!("No notification recipients configured for admins; skipping email send");
             return Ok(());
         }
-
-        info!(admin_count = users.iter().filter(|u| u.is_admin()).count(), recipients_count = recipients.len(), "discovered admin recipients");
 
         // Build message
         let mut msg_builder = Message::builder()

@@ -20,13 +20,13 @@ _sources/
 Dockerfile
 docker-compose.yml
 .dockerignore
+*.example
 
 # Documentation
 README.md
 
 # Environment (use build args or runtime config instead)
 .env
-.env.example
 
 # Legacy/Unnecessary
 node_modules/

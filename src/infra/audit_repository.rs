@@ -63,7 +63,7 @@ impl AuditRepository for FileAuditRepository {
             .map_err(|_| crate::error::AppError::InternalError("Failed to parse audit logs".to_string()))?;
 
         // Sort by timestamp (most recent first) and limit
-        logs.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+        logs.sort_by_key(|a| std::cmp::Reverse(a.timestamp));
         logs.truncate(limit);
 
         Ok(logs)
